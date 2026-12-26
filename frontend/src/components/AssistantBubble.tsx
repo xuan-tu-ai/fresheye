@@ -1,25 +1,17 @@
 import { Link } from "react-router-dom";
 
-/** The approved assistant mark from the Stitch project: a robot with headphones in a speech bubble. */
+/** The assistant's face: a robot with headphones, cropped to the head so it fills its box. */
 export function AssistantIcon({ className }: { className?: string }) {
   return (
     <svg
-      viewBox="7 9 86 84"
+      viewBox="21 14 58 58"
       fill="none"
       aria-hidden="true"
       className={className}
     >
-      <path
-        d="M50 14C27 14 12 28 12 47c0 11 6 20 15 26l-4 15 18-8c3 1 6 1 9 1 23 0 38-14 38-34S73 14 50 14Z"
-        fill="#fff"
-        stroke="currentColor"
-        strokeWidth="4.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
       <rect x="23" y="40" width="5" height="15" rx="2.5" fill="currentColor" />
       <rect x="72" y="40" width="5" height="15" rx="2.5" fill="currentColor" />
-      <path d="M26 40c0-9 9-15 24-15s24 6 24 15" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+      <path d="M26 40c0-9 9-15 24-15s24 6 24 15" fill="#fff" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
       <rect x="29" y="34" width="42" height="27" rx="10" fill="#fff" stroke="currentColor" strokeWidth="4" />
       <ellipse cx="40" cy="46" rx="3.5" ry="5.5" fill="currentColor" />
       <ellipse cx="60" cy="46" rx="3.5" ry="5.5" fill="currentColor" />

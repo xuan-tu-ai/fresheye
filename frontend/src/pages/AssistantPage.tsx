@@ -68,9 +68,9 @@ function Message({ turn }: { turn: Turn }) {
     );
   }
   return (
-    <li className="grid grid-cols-[32px_1fr] items-start gap-2">
-      <AssistantIcon className="size-8" />
-      <div className="mr-6 justify-self-start rounded-card rounded-tl-md border-[1.5px] border-navy bg-paper px-4 py-2.5">
+    <li className="grid grid-cols-[44px_1fr] items-start gap-2">
+      <AssistantIcon className="size-11" />
+      <div className="mr-3 justify-self-start rounded-card rounded-tl-md border-[1.5px] border-navy bg-paper px-4 py-2.5">
         {turn.text ? (
           <AssistantText text={turn.text} />
         ) : (
