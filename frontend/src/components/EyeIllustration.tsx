@@ -1,9 +1,9 @@
-/** Line drawing of a fish eye on a coral disc; the start screen's hero, taken from the Stitch design. */
+/** Line drawing of a fish eye on a coral disc; beside the start screen's heading, taken from the Stitch design. */
 export function EyeIllustration() {
   return (
-    <div className="relative mx-auto grid size-40 place-items-center" aria-hidden="true">
-      <div className="absolute size-36 rounded-full bg-coral opacity-80" />
-      <svg viewBox="0 0 100 100" fill="none" className="relative size-28 text-navy">
+    <div className="relative grid size-28 flex-none place-items-center" aria-hidden="true">
+      <div className="absolute size-24 rounded-full bg-coral opacity-80" />
+      <svg viewBox="0 0 100 100" fill="none" className="relative size-20 text-navy">
         <ellipse
           cx="50"
           cy="50"

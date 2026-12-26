@@ -78,24 +78,6 @@
   }
 }
 
-/* Crop frame on the "Khoanh mắt cá" screen: white edge with coral corner brackets. */
-.fe-crop-area {
-  --corner: 28px;
-  --stroke: 4px;
-  border: 1.5px solid rgb(255 255 255 / 0.9);
-  color: rgb(16 42 69 / 0.6);
-  background:
-    linear-gradient(var(--fe-coral) 0 0) top left / var(--corner) var(--stroke),
-    linear-gradient(var(--fe-coral) 0 0) top left / var(--stroke) var(--corner),
-    linear-gradient(var(--fe-coral) 0 0) top right / var(--corner) var(--stroke),
-    linear-gradient(var(--fe-coral) 0 0) top right / var(--stroke) var(--corner),
-    linear-gradient(var(--fe-coral) 0 0) bottom left / var(--corner) var(--stroke),
-    linear-gradient(var(--fe-coral) 0 0) bottom left / var(--stroke) var(--corner),
-    linear-gradient(var(--fe-coral) 0 0) bottom right / var(--corner) var(--stroke),
-    linear-gradient(var(--fe-coral) 0 0) bottom right / var(--stroke) var(--corner);
-  background-repeat: no-repeat;
-}
-
 /* People who ask their device for less motion get none: spinners and typing dots hold still. */
 @media (prefers-reduced-motion: reduce) {
   *,

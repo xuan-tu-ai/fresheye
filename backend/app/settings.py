@@ -1,4 +1,4 @@
-"""Load settings.json (and the API key from backend/.env) into a config object."""
+"""Load settings.json (and the secrets from backend/.env) into a config object."""
 
 from __future__ import annotations
 
@@ -7,27 +7,21 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from app.policy import Policy
-
-CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
-ENV_FILE = CONFIG_DIR.parent / ".env"
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+CONFIG_FILE = BACKEND_DIR / "config" / "settings.json"
+ENV_FILE = BACKEND_DIR / ".env"
 LLM_PROVIDERS = ("ollama", "api")
 
 
 @dataclass(frozen=True)
 class Settings:
-    checkpoint: Path
-    final_config: Path
-    data_dir: Path
+    detector_weights: Path
+    source_model: Path
     app_data_dir: Path
-    port: int
-    ollama_url: str
-    llm_model: str
-    llm_think: bool
-    agent_few_shot: bool
-    agent_drop_notice_rule: bool
-    llm_think_user: bool
-    temperature: float
+    ollama_url: str = ""
+    llm_model: str = ""
+    llm_think: bool = False
+    temperature: float = 0.0
     # Hosted LLM over an OpenAI-compatible API; used when llm_provider is "api".
     llm_provider: str = "ollama"
     api_base_url: str = ""
@@ -35,6 +29,15 @@ class Settings:
     api_reasoning_effort: str | None = None
     api_temperature: float | None = None
     api_key: str = field(default="", repr=False)
+    admin_password: str = field(default="", repr=False)
+
+    @property
+    def media_dir(self) -> Path:
+        return self.app_data_dir / "media"
+
+    @property
+    def db_path(self) -> Path:
+        return self.app_data_dir / "app.db"
 
 
 def load_env_file(path: Path = ENV_FILE) -> None:
@@ -53,42 +56,15 @@ def load_env_file(path: Path = ENV_FILE) -> None:
         os.environ.setdefault(name.strip(), value.strip().strip("'").strip('"'))
 
 
-def load_settings(path: Path | None = None) -> Settings:
-    """Read the settings.json file (default backend/config/settings.json)."""
-    raw = json.loads((path or CONFIG_DIR / "settings.json").read_text(encoding="utf-8"))
+def load_settings(path: Path = CONFIG_FILE) -> Settings:
+    """Read settings.json; file paths in it are relative to backend/."""
+    raw = json.loads(path.read_text(encoding="utf-8"))
     load_env_file()
-    provider = str(raw.get("llm_provider", "ollama"))
-    if provider not in LLM_PROVIDERS:
-        raise ValueError(f"llm_provider must be one of {LLM_PROVIDERS}, got {provider!r}.")
-    api_temperature = raw.get("api_temperature")
-    return Settings(
-        checkpoint=Path(raw["checkpoint"]),
-        final_config=Path(raw["final_config"]),
-        data_dir=Path(raw["data_dir"]),
-        app_data_dir=Path(raw["app_data_dir"]),
-        port=int(raw["port"]),
-        ollama_url=str(raw["ollama_url"]),
-        llm_model=str(raw["llm_model"]),
-        llm_think=bool(raw["llm_think"]),
-        agent_few_shot=bool(raw["agent_few_shot"]),
-        agent_drop_notice_rule=bool(raw["agent_drop_notice_rule"]),
-        llm_think_user=bool(raw["llm_think_user"]),
-        temperature=float(raw["temperature"]),
-        llm_provider=provider,
-        api_base_url=str(raw.get("api_base_url", "")),
-        api_model=str(raw.get("api_model", "")),
-        api_reasoning_effort=raw.get("api_reasoning_effort") or None,
-        api_temperature=None if api_temperature is None else float(api_temperature),
-        api_key=os.environ.get("LLM_API_KEY", ""),
-    )
-
-
-def load_policy(path: Path | None = None) -> Policy:
-    """Read backend/config/policy.json, ignoring its provenance metadata."""
-    raw = json.loads((path or CONFIG_DIR / "policy.json").read_text(encoding="utf-8"))
-    return Policy(
-        conf_threshold=float(raw["conf_threshold"]),
-        strangeness_threshold=float(raw["strangeness_threshold"]),
-        knn_k=int(raw["knn_k"]),
-        max_images=int(raw["max_images"]),
-    )
+    for key in ("detector_weights", "source_model", "app_data_dir"):
+        raw[key] = BACKEND_DIR / raw[key]
+    settings = Settings(**raw, api_key=os.environ.get("LLM_API_KEY", ""),
+                        admin_password=os.environ.get("ADMIN_PASSWORD", ""))
+    if settings.llm_provider not in LLM_PROVIDERS:
+        raise ValueError(f"llm_provider must be one of {LLM_PROVIDERS}, "
+                         f"got {settings.llm_provider!r}.")
+    return settings

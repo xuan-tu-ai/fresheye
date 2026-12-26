@@ -1,132 +1,57 @@
-"""Database tests on a temporary file with hand-counted expectations."""
+"""Database tests on a scratch file."""
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import numpy as np
+
 from app import db
+from tests.helpers import BOX, seed_inspection, seed_species
 
 
-def _image(seq: int, label: int = 2, conf: float = 0.97) -> dict:
-    """One fake image row with fixed EigenCAM summary values."""
-    return {
-        "seq": seq, "file_path": f"uploads/1/{seq}.jpg", "cam_path": f"cams/1/{seq}.png",
-        "logit0": 3.0, "logit1": 3.0, "label": label, "probs": [0.05, 0.05, 0.9],
-        "conf": conf, "strangeness": 0.2, "nearest_species": "Chanos Chanos",
-        "cam_peak": "trung tâm", "cam_center_share": 0.3, "cam_concentration": 0.5,
-    }
+def test_calibration_round_trip_and_replacement(tmp_path: Path) -> None:
+    """Parameters come back exact; a new set replaces the old one but old inspections keep theirs."""
+    conn = db.connect(tmp_path / "a.db")
+    sp = seed_species(conn)
+    iid = seed_inspection(conn, [0.5], sp)
+    w = np.random.default_rng(123).normal(size=256)
+    db.save_calibration(conn, sp["id"], "", "", w / 3, w, np.array([-0.1, 0.7]),
+                        [{"label": 0, "file_path": "x.jpg", "box": BOX}])
+    now = db.list_species(conn)
+    assert len(now) == 1 and now[0]["name_vi"] == sp["name_vi"]
+    cal = db.get_calibration(conn, now[0]["calibration_id"])
+    assert (cal["w"] == w).all() and (cal["delta"] == w / 3).all()
+    assert cal["th"].tolist() == [-0.1, 0.7] and cal["images"][0]["box"] == BOX
+    old = db.get_inspection(conn, iid)["inspection"]["calibration_id"]
+    assert old == sp["calibration_id"] != now[0]["calibration_id"]
 
 
-def test_crud_round_trip_in_order(tmp_path: Path) -> None:
-    """Create, images, decision, and messages read back fully and in order."""
-    conn = db.connect(tmp_path / "test.db")
-    iid = db.create_inspection(conn)
-    img1 = _image(1)
-    img2 = _image(2)
-    db.add_image(conn, iid, **img1)
-    db.add_image(conn, iid, **img2)
-    db.update_decision(conn, iid, status="closed", action="ANSWER", label=2,
-                       probs=[0.05, 0.05, 0.9], conf=0.97, strangeness=0.2,
-                       nearest_species="Chanos Chanos", n_images=2,
-                       reasons=[], policy_snapshot={"conf_threshold": 0.95})
-    db.add_message(conn, iid, role="user", content="hello")
-    db.add_message(conn, iid, role="assistant", content="world")
-
-    detail = db.get_inspection(conn, iid)
-    assert detail is not None
-    assert detail["inspection"]["status"] == "closed"
-    assert detail["inspection"]["action"] == "ANSWER"
-    assert detail["inspection"]["label"] == 2
-    assert detail["inspection"]["reasons"] == []
-    assert detail["inspection"]["policy_snapshot"] == {"conf_threshold": 0.95}
-    assert [im["seq"] for im in detail["images"]] == [1, 2]
-    assert detail["images"][0]["cam_peak"] == "trung tâm"
-    assert [m["content"] for m in detail["messages"]] == ["hello", "world"]
-    assert db.get_inspection(conn, 999999) is None
-    conn.close()
+def test_find_species_ignores_case(tmp_path: Path) -> None:
+    conn = db.connect(tmp_path / "b.db")
+    seed_species(conn, "Cá Đù", "Nibea albiflora")
+    assert db.find_species(conn, "cá đù", "x") and db.find_species(conn, "x", "NIBEA ALBIFLORA")
+    assert db.find_species(conn, "Cá đ", "Nibea") is None
 
 
-def test_stats_match_hand_counts(tmp_path: Path) -> None:
-    """Dashboard aggregates equal counts computed by hand."""
-    conn = db.connect(tmp_path / "stats.db")
-    first = db.create_inspection(conn)
-    db.add_image(conn, first, **_image(1))
-    db.add_image(conn, first, **_image(2))
-    db.update_decision(conn, first, status="closed", action="ANSWER", label=2,
-                       probs=[0.05, 0.05, 0.9], conf=0.97, strangeness=0.2,
-                       nearest_species="Chanos Chanos", n_images=2,
-                       reasons=[], policy_snapshot={})
-    second = db.create_inspection(conn)
-    db.add_image(conn, second, **_image(1, label=1, conf=0.5))
-    db.update_decision(conn, second, status="open", action="ASK_MORE", label=None,
-                       probs=[0.5, 0.25, 0.25], conf=0.5, strangeness=0.9,
-                       nearest_species="Nibea Albiflora", n_images=1,
-                       reasons=["LOW_CONFIDENCE"], policy_snapshot={})
-    third = db.create_inspection(conn)
-    for seq in (1, 2, 3):
-        db.add_image(conn, third, **_image(seq, conf=0.4))
-    db.update_decision(conn, third, status="closed", action="ABSTAIN", label=None,
-                       probs=[0.5, 0.25, 0.25], conf=0.4, strangeness=0.9,
-                       nearest_species="Nibea Albiflora", n_images=3,
-                       reasons=["LOW_CONFIDENCE", "UNFAMILIAR"], policy_snapshot={})
-
-    listed = db.list_inspections(conn)
-    assert [r["id"] for r in listed] == [third, second, first]
-    stats = db.get_stats(conn)
-    print(f"[T3.1] stats: {stats}")
-    assert stats["total"] == 3
-    assert stats["by_action"] == {"ANSWER": 1, "ASK_MORE": 1, "ABSTAIN": 1}
-    assert stats["by_label"] == {2: 1, None: 2}
-    assert stats["avg_images"] == 2.0
-    assert sum(stats["by_day"].values()) == 3
-    assert sum(stats["conf_hist"]) == 3
-    assert stats["conf_hist"][9] == 1
-    conn.close()
+def test_stats_and_list_count_only_graded(tmp_path: Path) -> None:
+    """Counts by level and species match hand counts; ungraded inspections are left out."""
+    conn = db.connect(tmp_path / "c.db")
+    a, b = seed_species(conn, "Cá A", "A a"), seed_species(conn, "Cá B", "B b")
+    ids = [seed_inspection(conn, p, s) for p, s in
+           [([-1, -2], a), ([0.5], a), ([2, 2, 2], b), ([None], b)]]
+    s = db.get_stats(conn)
+    assert s["total"] == 3 and s["by_label"] == {"0": 1, "1": 1, "2": 1}
+    assert s["by_species"] == {"Cá A": 2, "Cá B": 1} and s["avg_images"] == 2.0
+    assert sum(s["by_day"].values()) == 3 and db.get_stats(conn, 7)["total"] == 3
+    assert db.list_inspections(conn, 10, 0) == ids[2::-1]
+    assert db.list_inspections(conn, 10, 0, 2) == [ids[2]]
 
 
-def test_stats_days_window(tmp_path: Path) -> None:
-    """days=7 counts only the last week of hand-made 10-day data."""
-    conn = db.connect(tmp_path / "days.db")
-    now = datetime.now(timezone.utc)
-    for day in range(10):
-        stamp = (now - timedelta(days=day)).isoformat()
-        conn.execute("INSERT INTO inspections (created_at, updated_at, status, action,"
-                     " n_images) VALUES (?, ?, 'closed', 'ANSWER', 1)", (stamp, stamp))
-    conn.commit()
-    full = db.get_stats(conn)
-    week = db.get_stats(conn, days=7)
-    print(f"[B3] total {full['total']}, last-7-days {week['total']}")
-    assert full["total"] == 10
-    assert week["total"] == 7
-    assert sum(week["by_day"].values()) == 7
-    assert week["by_action"] == {"ANSWER": 7}
-    conn.close()
-
-
-def test_stats_skip_empty_inspections_and_vietnam_day(tmp_path: Path) -> None:
-    """Empty inspections count nowhere; days follow Vietnam time (UTC+7)."""
-    conn = db.connect(tmp_path / "empty.db")
-    ghost = db.create_inspection(conn)
-    assert ghost > 0
-    first = conn.execute("INSERT INTO inspections (created_at, updated_at, status,"
-                         " action, label, n_images) VALUES ('2026-10-03T18:00:00+00:00',"
-                         " '2026-10-03T18:00:00+00:00', 'closed', 'ANSWER', 1, 2)"
-                         ).lastrowid
-    for seq in (1, 2):
-        db.add_image(conn, first, seq, f"u/{seq}.jpg", f"c/{seq}.png", 0.0, 0.0, 1,
-                     [0.0, 1.0, 0.0], 1.0, 0.1, "Chanos Chanos", "trung tâm",
-                     0.3, 0.5)
-    conn.execute("INSERT INTO inspections (created_at, updated_at, status, action,"
-                 " label, n_images) VALUES ('2026-10-03T10:00:00+00:00',"
-                 " '2026-10-03T10:00:00+00:00', 'open', 'ASK_MORE', NULL, 0)")
-    conn.commit()
-    stats = db.get_stats(conn)
-    print(f"[VIEC2] stats: {stats}")
-    assert stats["total"] == 1
-    assert stats["avg_images"] == 2.0
-    assert stats["by_action"] == {"ANSWER": 1}
-    assert None not in stats["by_action"]
-    assert stats["by_label"] == {1: 1}
-    assert stats["by_day"] == {"2026-10-04": 1}
-    conn.close()
+def test_stats_day_follows_vietnam_time_and_window(tmp_path: Path) -> None:
+    conn = db.connect(tmp_path / "d.db")
+    iid = seed_inspection(conn, [0.5])
+    conn.execute("UPDATE inspections SET created_at = '2026-01-01T18:30:00+00:00' WHERE id = ?",
+                 (iid,))
+    assert db.get_stats(conn)["by_day"] == {"2026-01-02": 1}
+    assert db.get_stats(conn, 7)["total"] == 0

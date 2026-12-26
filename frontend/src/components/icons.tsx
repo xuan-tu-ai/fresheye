@@ -120,3 +120,23 @@ export const RetryIcon = (p: IconProps) => (
     <path d="M19.5 4.5V8H16" />
   </Icon>
 );
+
+export const FrameIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M4 8.5V4h4.5M15.5 4H20v4.5M20 15.5V20h-4.5M8.5 20H4v-4.5" />
+    <circle cx="12" cy="12" r="3" />
+  </Icon>
+);
+
+export const LockIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="5" y="10.5" width="14" height="9.5" rx="2" />
+    <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" />
+  </Icon>
+);
+
+export const CheckIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M5 12.5l4.5 4.5L19 7.5" />
+  </Icon>
+);

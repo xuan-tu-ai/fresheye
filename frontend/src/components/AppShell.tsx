@@ -5,13 +5,13 @@ import { HistoryIcon, InspectIcon, StatsIcon } from "./icons";
 import { Notice } from "./ui";
 
 const TABS: { to: string; label: string; icon: ReactNode }[] = [
-  { to: "/", label: "Kiểm tra", icon: <InspectIcon /> },
+  { to: "/", label: "Đánh giá", icon: <InspectIcon /> },
   { to: "/lich-su", label: "Lịch sử", icon: <HistoryIcon /> },
   { to: "/thong-ke", label: "Thống kê", icon: <StatsIcon /> },
 ];
 
 /** Routes that get a wide layout on desktop; every other screen stays a phone-width column. */
-const WIDE_ROUTES = ["/lich-su", "/thong-ke"];
+const WIDE_ROUTES = ["/lich-su", "/thong-ke", "/quan-tri"];
 
 /** Page frame: scrolling content, the standing notice, and the bottom navigation. */
 export function AppShell() {

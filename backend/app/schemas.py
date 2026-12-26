@@ -1,33 +1,38 @@
-"""Pydantic request/response shapes for the inspection API."""
+"""Pydantic request/response shapes of the API."""
 
 from __future__ import annotations
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+
+class BoxIn(BaseModel):
+    """Eye box as fractions of the photo: left, top, right, bottom."""
+
+    box: list[float] = Field(min_length=4, max_length=4)
+
+
+class SpeciesOut(BaseModel):
+    id: int
+    name_vi: str
+    name_sci: str
+    calibrated_at: str
+    cover_url: str
+
+
+class CalibrationImageOut(BaseModel):
+    seq: int
+    label: int
+    box: list[float]
+    image_url: str
 
 
 class ImageOut(BaseModel):
     seq: int
-    label: int
-    probs: list[float]
-    conf: float
-    strangeness: float
-    nearest_species: str
-    cam_peak: str
-    cam_center_share: float
-    cam_concentration: float
     image_url: str
-    cam_url: str
-
-
-class DecisionOut(BaseModel):
-    action: str
+    box: list[float] | None
+    box_source: str
     label: int | None
-    probs: list[float]
-    conf: float
-    strangeness: float
-    nearest_species: str
-    n_images: int
-    reasons: list[str]
+    position: float | None
 
 
 class MessageOut(BaseModel):
@@ -40,19 +45,17 @@ class MessageOut(BaseModel):
 
 class InspectionOut(BaseModel):
     id: int
-    status: str
     created_at: str
-    updated_at: str
-    decision: DecisionOut | None
+    species_id: int
+    species_vi: str
+    species_sci: str
+    label: int | None
     images: list[ImageOut]
     messages: list[MessageOut]
 
 
-class ImageUploadOut(BaseModel):
-    inspection_id: int
-    status: str
-    image: ImageOut
-    decision: DecisionOut
+class InspectionIn(BaseModel):
+    species_id: int
 
 
 class ChatRequest(BaseModel):
@@ -62,8 +65,15 @@ class ChatRequest(BaseModel):
 
 class StatsOut(BaseModel):
     total: int
-    by_action: dict[str, int]
     by_label: dict[str, int]
-    avg_images: float
+    by_species: dict[str, int]
     by_day: dict[str, int]
-    conf_hist: list[int]
+    avg_images: float
+
+
+class LoginIn(BaseModel):
+    password: str
+
+
+class DetectOut(BaseModel):
+    box: list[float] | None

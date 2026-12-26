@@ -3,7 +3,9 @@ import { BrowserRouter, Route, Routes, useLocation } from "react-router-dom";
 
 import { AppShell } from "./components/AppShell";
 import { AssistantPage } from "./pages/AssistantPage";
-import { CropPage } from "./pages/CropPage";
+import { AdminPage } from "./pages/AdminPage";
+import { CalibrationPage } from "./pages/CalibrationPage";
+import { CapturePage } from "./pages/CapturePage";
 import { HistoryPage } from "./pages/HistoryPage";
 import { InspectPage } from "./pages/InspectPage";
 import { ResultPage } from "./pages/ResultPage";
@@ -26,12 +28,14 @@ export function App() {
       <Routes>
         <Route element={<AppShell />}>
           <Route index element={<InspectPage />} />
+          <Route path="chup/:speciesId" element={<CapturePage />} />
           <Route path="ket-qua/:id" element={<ResultPage />} />
           <Route path="lich-su" element={<HistoryPage />} />
           <Route path="thong-ke" element={<StatsPage />} />
+          <Route path="quan-tri" element={<AdminPage />} />
+          <Route path="quan-tri/nap-bo-mau" element={<CalibrationPage />} />
         </Route>
         <Route path="tro-ly/:id" element={<AssistantPage />} />
-        <Route path="khoanh-mat-ca" element={<CropPage />} />
       </Routes>
     </BrowserRouter>
   );

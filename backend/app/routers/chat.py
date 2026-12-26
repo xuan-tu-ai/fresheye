@@ -11,7 +11,7 @@ from fastapi.responses import StreamingResponse
 
 from app import db
 from app.agent import loop
-from app.routers.inspections import get_conn
+from app.routers.deps import get_conn
 from app.schemas import ChatRequest
 
 router = APIRouter(prefix="/api/inspections", tags=["chat"])

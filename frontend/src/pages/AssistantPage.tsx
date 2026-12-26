@@ -28,16 +28,8 @@ const SUGGESTIONS = [
   "Cá này để được bao lâu?",
 ];
 
-/** Pinned strip that keeps the result in view; it never names a level unless the app concluded one. */
+/** Pinned strip that keeps the result in view. */
 function ResultStrip({ inspection }: { inspection: InspectionOut }) {
-  const decision = inspection.decision;
-  const level = decision?.action === "ANSWER" ? decision.label : null;
-  const outcome =
-    level !== null
-      ? LEVEL_NAMES[level]
-      : decision?.action === "ABSTAIN"
-        ? "Chưa thể kết luận"
-        : "Cần chụp thêm ảnh";
   const photo = inspection.images.at(-1);
 
   return (
@@ -53,8 +45,11 @@ function ResultStrip({ inspection }: { inspection: InspectionOut }) {
         />
       )}
       <span className="flex min-w-0 flex-1 items-center gap-2 font-semibold leading-tight">
-        <LevelMark level={level} />
-        {outcome}
+        <LevelMark level={inspection.label} />
+        <span className="min-w-0">
+          {inspection.label === null ? "Chưa có kết quả" : LEVEL_NAMES[inspection.label]}
+          <span className="block text-small font-normal text-ink-soft">{inspection.species_vi}</span>
+        </span>
       </span>
       <span className="flex flex-none items-center gap-0.5 text-small font-semibold">
         Xem kết quả
@@ -227,11 +222,11 @@ export function AssistantPage() {
                 to="/"
                 className="flex min-h-[52px] items-center justify-center rounded-control border-[1.5px] border-navy bg-navy px-4 font-semibold text-white active:opacity-80"
               >
-                Về màn kiểm tra
+                Về màn chọn loài
               </Link>
             }
           >
-            Lượt kiểm tra này không còn trong lịch sử.
+            Lượt đánh giá này không còn trong lịch sử.
           </StatePanel>
         </div>
       )}
@@ -269,7 +264,7 @@ export function AssistantPage() {
             </ul>
             {unanswered && (
               <div className="mt-3 grid gap-2">
-                <Alert>Trợ lý chưa trả lời được câu này. Kết quả kiểm tra vẫn dùng được.</Alert>
+                <Alert>Trợ lý chưa trả lời được câu này. Kết quả đánh giá vẫn dùng được.</Alert>
                 <Button variant="secondary" icon={<RetryIcon />} onClick={() => send(unanswered, true)}>
                   Gửi lại câu hỏi
                 </Button>

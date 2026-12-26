@@ -2,31 +2,21 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { listInspections } from "../api/client";
-import type { Action, InspectionOut } from "../api/types";
+import type { InspectionOut, Level } from "../api/types";
 import { CameraIcon, ChevronIcon, HistoryIcon, OfflineIcon, RetryIcon } from "../components/icons";
 import { Button, Chip, Label, LEVEL_NAMES, LevelMark, Spinner, StatePanel } from "../components/ui";
 import { formatDay, formatTime } from "../lib/format";
 
 const PAGE_SIZE = 20;
 
-const FILTERS: { action: Action | null; label: string }[] = [
-  { action: null, label: "Tất cả" },
-  { action: "ANSWER", label: "Có kết luận" },
-  { action: "ASK_MORE", label: "Cần chụp thêm" },
-  { action: "ABSTAIN", label: "Từ chối kết luận" },
+const FILTERS: { level: Level | null; label: string }[] = [
+  { level: null, label: "Tất cả" },
+  { level: 0, label: LEVEL_NAMES[0] },
+  { level: 1, label: LEVEL_NAMES[1] },
+  { level: 2, label: LEVEL_NAMES[2] },
 ];
 
-/** Short result text for a past inspection; never names a level unless the app concluded one. */
-function outcome(inspection: InspectionOut): string {
-  const decision = inspection.decision;
-  if (decision?.action === "ANSWER" && decision.label !== null) return LEVEL_NAMES[decision.label];
-  if (decision?.action === "ABSTAIN") return "Từ chối kết luận";
-  return "Cần chụp thêm ảnh";
-}
-
 function HistoryRow({ inspection }: { inspection: InspectionOut }) {
-  const decision = inspection.decision;
-  const level = decision?.action === "ANSWER" ? decision.label : null;
   return (
     <li>
       <Link
@@ -41,11 +31,12 @@ function HistoryRow({ inspection }: { inspection: InspectionOut }) {
         />
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-2 font-serif text-row-title leading-tight font-bold">
-            <LevelMark level={level} />
-            {outcome(inspection)}
+            <LevelMark level={inspection.label} />
+            {LEVEL_NAMES[inspection.label!]}
           </span>
           <span className="mt-1 block text-small text-ink-soft">
-            {inspection.images.length} ảnh · {formatTime(inspection.created_at)}
+            {inspection.species_vi} · {inspection.images.length} ảnh ·{" "}
+            {formatTime(inspection.created_at)}
           </span>
         </span>
         <ChevronIcon className="flex-none" />
@@ -66,9 +57,9 @@ function groupByDay(inspections: InspectionOut[]): [string, InspectionOut[]][] {
   return groups;
 }
 
-/** "Lịch sử" tab: past inspections by day, filtered by outcome; a row reopens that inspection. */
+/** "Lịch sử" tab: past inspections by day, filtered by level; a row reopens that inspection. */
 export function HistoryPage() {
-  const [filter, setFilter] = useState<Action | null>(null);
+  const [filter, setFilter] = useState<Level | null>(null);
   const [items, setItems] = useState<InspectionOut[] | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [offset, setOffset] = useState(0);
@@ -108,23 +99,22 @@ export function HistoryPage() {
     }
   }
 
-  // An inspection with no photo yet has nothing to show.
-  const shown = (items ?? []).filter((i) => i.images.length > 0 && i.decision);
+  const shown = items ?? [];
 
   return (
     <div className="grid gap-5">
       <header>
         <h1 className="font-serif text-page-title leading-tight font-bold">Lịch sử</h1>
-        <p className="mt-1 text-ink-soft">Các lượt kiểm tra bạn đã thực hiện.</p>
+        <p className="mt-1 text-ink-soft">Các lượt đánh giá đã thực hiện.</p>
       </header>
 
-      <div className="flex flex-wrap gap-2" role="group" aria-label="Lọc theo kết quả">
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Lọc theo mức độ tươi">
         {FILTERS.map((option) => (
           <Chip
             key={option.label}
-            active={filter === option.action}
+            active={filter === option.level}
             className="min-h-11"
-            onClick={() => setFilter(option.action)}
+            onClick={() => setFilter(option.level)}
           >
             {option.label}
           </Chip>
@@ -154,22 +144,22 @@ export function HistoryPage() {
       {!failed && items !== null && shown.length === 0 && !hasMore && (
         <StatePanel
           icon={<HistoryIcon />}
-          title={filter ? "Không có lượt nào" : "Chưa có lượt kiểm tra nào"}
+          title={filter !== null ? "Không có lượt nào" : "Chưa có lượt đánh giá nào"}
           action={
-            !filter && (
+            filter === null && (
               <Link
                 to="/"
                 className="flex min-h-[52px] items-center justify-center gap-2.5 rounded-control border-[1.5px] border-navy bg-navy px-4 font-semibold text-white active:opacity-80"
               >
                 <CameraIcon />
-                Kiểm tra con cá đầu tiên
+                Đánh giá con cá đầu tiên
               </Link>
             )
           }
         >
-          {filter
-            ? "Chưa có lượt kiểm tra nào thuộc nhóm này."
-            : "Sau khi bạn kiểm tra, kết quả sẽ được lưu ở đây."}
+          {filter !== null
+            ? "Chưa có lượt đánh giá nào ở mức này."
+            : "Sau khi bạn đánh giá, kết quả sẽ được lưu ở đây."}
         </StatePanel>
       )}
 

@@ -22,12 +22,6 @@ const RANGES: { days: number | null; label: string }[] = [
   { days: null, label: "Tất cả" },
 ];
 
-const OUTCOMES: { action: string; label: string }[] = [
-  { action: "ANSWER", label: "Có kết luận" },
-  { action: "ASK_MORE", label: "Cần chụp thêm" },
-  { action: "ABSTAIN", label: "Từ chối kết luận" },
-];
-
 const LEVELS: Level[] = [0, 1, 2];
 
 /** The daily chart never draws more columns than this; older days are left out and said so. */
@@ -105,7 +99,7 @@ function DailyChart({ byDay }: { byDay: Record<string, number> }) {
       <div
         role="group"
         tabIndex={0}
-        aria-label="Biểu đồ lượt kiểm tra theo ngày. Dùng phím mũi tên trái, phải để chọn ngày."
+        aria-label="Biểu đồ lượt đánh giá theo ngày. Dùng phím mũi tên trái, phải để chọn ngày."
         onKeyDown={(event) => {
           const step = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
           if (!step) return;
@@ -144,7 +138,7 @@ function DailyChart({ byDay }: { byDay: Record<string, number> }) {
         <p className="mt-2 text-small text-ink-soft">Chỉ hiện {MAX_DAYS} ngày gần nhất.</p>
       )}
       <table className="sr-only">
-        <caption>Số lượt kiểm tra theo ngày</caption>
+        <caption>Số lượt đánh giá theo ngày</caption>
         <tbody>
           {days.map((day) => (
             <tr key={day}>
@@ -158,7 +152,7 @@ function DailyChart({ byDay }: { byDay: Record<string, number> }) {
   );
 }
 
-/** "Thống kê" tab: totals, outcomes, freshness levels and daily activity for a chosen period. */
+/** "Thống kê" tab: totals, freshness levels, species and daily activity for a chosen period. */
 export function StatsPage() {
   const [days, setDays] = useState<number | null>(7);
   const [stats, setStats] = useState<StatsOut | null>(null);
@@ -178,15 +172,12 @@ export function StatsPage() {
     };
   }, [days, attempt]);
 
-  // Inspections that never received a photo have no outcome and are left out of every figure here.
-  const counted = stats ? OUTCOMES.reduce((sum, o) => sum + (stats.by_action[o.action] ?? 0), 0) : 0;
-  const answered = stats?.by_action.ANSWER ?? 0;
-
+  const species = stats ? Object.entries(stats.by_species).sort((a, b) => b[1] - a[1]) : [];
   return (
     <div className="grid gap-5">
       <header>
         <h1 className="font-serif text-page-title leading-tight font-bold">Thống kê</h1>
-        <p className="mt-1 text-ink-soft">Tổng hợp các lượt kiểm tra.</p>
+        <p className="mt-1 text-ink-soft">Tổng hợp các lượt đánh giá.</p>
       </header>
 
       <div className="flex flex-wrap gap-2" role="group" aria-label="Khoảng thời gian">
@@ -222,61 +213,52 @@ export function StatsPage() {
         </StatePanel>
       )}
 
-      {!failed && stats && counted === 0 && (
+      {!failed && stats && stats.total === 0 && (
         <StatePanel icon={<StatsIcon />} title="Chưa có số liệu">
-          Chưa có lượt kiểm tra nào trong khoảng thời gian này.
+          Chưa có lượt đánh giá nào trong khoảng thời gian này.
         </StatePanel>
       )}
 
-      {!failed && stats && counted > 0 && (
+      {!failed && stats && stats.total > 0 && (
         <>
           <div className="grid grid-cols-3 gap-2.5">
-            <Tile value={String(counted)} label="Lượt kiểm tra" />
-            <Tile value={formatPercent(answered / counted)} label="Có kết luận" />
+            <Tile value={String(stats.total)} label="Lượt đánh giá" />
+            <Tile value={String(species.length)} label="Loài cá" />
             <Tile value={formatDecimal(stats.avg_images, 1)} label="Ảnh mỗi lượt" />
           </div>
 
           <div className="grid gap-5 lg:grid-cols-2">
             <Card>
-              <Label>Kết quả các lượt kiểm tra</Label>
+              <Label>Theo mức độ tươi</Label>
               <ul className="mt-4 grid gap-4">
-                {OUTCOMES.map((outcome) => (
+                {LEVELS.map((level) => (
                   <BarRow
-                    key={outcome.action}
-                    label={outcome.label}
-                    count={stats.by_action[outcome.action] ?? 0}
-                    total={counted}
+                    key={level}
+                    label={
+                      <>
+                        <LevelMark level={level} />
+                        {LEVEL_NAMES[level]}
+                      </>
+                    }
+                    count={stats.by_label[level] ?? 0}
+                    total={stats.total}
                   />
                 ))}
               </ul>
             </Card>
 
             <Card>
-              <Label>Mức độ tươi của các lượt có kết luận</Label>
-              {answered > 0 ? (
-                <ul className="mt-4 grid gap-4">
-                  {LEVELS.map((level) => (
-                    <BarRow
-                      key={level}
-                      label={
-                        <>
-                          <LevelMark level={level} />
-                          {LEVEL_NAMES[level]}
-                        </>
-                      }
-                      count={stats.by_label[String(level)] ?? 0}
-                      total={answered}
-                    />
-                  ))}
-                </ul>
-              ) : (
-                <p className="mt-3 text-ink-soft">Chưa có lượt nào có kết luận.</p>
-              )}
+              <Label>Theo loài cá</Label>
+              <ul className="mt-4 grid gap-4">
+                {species.map(([name, count]) => (
+                  <BarRow key={name} label={name} count={count} total={stats.total} />
+                ))}
+              </ul>
             </Card>
           </div>
 
           <Card>
-            <Label>Lượt kiểm tra theo ngày</Label>
+            <Label>Lượt đánh giá theo ngày</Label>
             <DailyChart byDay={stats.by_day} />
           </Card>
         </>

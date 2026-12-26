@@ -14,3 +14,6 @@ scripts/deploy.ps1
 .env
 !.env.example
 .vercel
+backend/weights/
+backend/app_data/
+frontend_dist/

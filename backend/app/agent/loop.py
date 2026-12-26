@@ -10,8 +10,7 @@ from typing import Any
 
 from app import db
 from app.agent import api_client, ollama_client, prompts, tools
-from app.policy import Policy
-from app.settings import Settings, load_policy
+from app.settings import Settings
 
 MAX_TOOL_ROUNDS = 4
 TOOL_NAME = "get_inspection_result"
@@ -115,7 +114,7 @@ def _finish_answer(conn: sqlite3.Connection, inspection_id: int, text: str) -> I
 
 
 def run_turn(conn: sqlite3.Connection, settings: Settings, inspection_id: int,
-             kind: str, message: str | None = None, policy: Policy | None = None,
+             kind: str, message: str | None = None,
              chat_fn: Callable[..., Any] | None = None, seed: int | None = None
              ) -> Iterator[str]:
     """Run one turn and yield the answer text chunks as they arrive.
@@ -132,23 +131,21 @@ def run_turn(conn: sqlite3.Connection, settings: Settings, inspection_id: int,
         user_text = message or ""
     else:
         raise ValueError(f"Unknown chat kind: {kind}.")
-    policy = policy or load_policy()
     chat = chat_fn or _provider_chat(settings)
 
     detail = db.get_inspection(conn, inspection_id)
     rows = detail["messages"] if detail else []
     messages: list[dict[str, Any]] = (
-        [{"role": "system", "content": prompts.system_prompt(settings.agent_drop_notice_rule)}]
-        + (prompts.FEW_SHOT_EXAMPLES if settings.agent_few_shot else [])
+        [{"role": "system", "content": prompts.SYSTEM_PROMPT}]
         + _history_messages(rows)
         + [{"role": "user", "content": user_text}]
     )
     db.add_message(conn, inspection_id, "user", user_text)
-    think = True if (kind == "user" and settings.llm_think_user) else settings.llm_think
 
     for _ in range(MAX_TOOL_ROUNDS):
         text, calls = yield from _stream_round(chat, settings, messages,
-                                               [tools.TOOL_SPEC], seed, think)
+                                               [tools.TOOL_SPEC], seed,
+                                               settings.llm_think)
         if not calls:
             yield from _finish_answer(conn, inspection_id, text)
             return
@@ -161,8 +158,9 @@ def run_turn(conn: sqlite3.Connection, settings: Settings, inspection_id: int,
                              f"The only available tool is {TOOL_NAME}."}, call)
                 continue
             pinned = {"inspection_id": inspection_id}
-            result = tools.get_inspection_result(conn, inspection_id, policy)
+            result = tools.get_inspection_result(conn, inspection_id)
             _record_tool_exchange(conn, inspection_id, messages, name, pinned, result,
                                   call)
-    text, _ = yield from _stream_round(chat, settings, messages, None, seed, think)
+    text, _ = yield from _stream_round(chat, settings, messages, None, seed,
+                                       settings.llm_think)
     yield from _finish_answer(conn, inspection_id, text)

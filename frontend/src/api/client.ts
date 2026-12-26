@@ -1,4 +1,11 @@
-import type { Action, HealthOut, ImageUploadOut, InspectionOut, StatsOut } from "./types";
+import type {
+  Box,
+  CalibrationImageOut,
+  InspectionOut,
+  Level,
+  SpeciesOut,
+  StatsOut,
+} from "./types";
 
 /** An HTTP error from the backend, keeping the status so screens can branch on it. */
 export class ApiError extends Error {
@@ -21,46 +28,114 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
-export function getHealth(): Promise<HealthOut> {
-  return request<HealthOut>("/api/health");
+const JSON_HEADERS = { "content-type": "application/json" };
+
+export function listSpecies(): Promise<SpeciesOut[]> {
+  return request<SpeciesOut[]>("/api/species");
 }
 
-export function createInspection(): Promise<InspectionOut> {
-  return request<InspectionOut>("/api/inspections", { method: "POST" });
+export function createInspection(speciesId: number): Promise<InspectionOut> {
+  return request<InspectionOut>("/api/inspections", {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ species_id: speciesId }),
+  });
 }
 
-/** Upload one square eye crop; the response carries the merged decision for the inspection. */
-export function uploadImage(inspectionId: number, crop: Blob): Promise<ImageUploadOut> {
+/** Upload one photo; the server finds the eye, grades the photo and updates the fish. */
+export function uploadImage(inspectionId: number, photo: File): Promise<InspectionOut> {
   const form = new FormData();
-  form.append("file", crop, "eye.jpg");
-  return request<ImageUploadOut>(`/api/inspections/${inspectionId}/images`, {
+  form.append("file", photo);
+  return request<InspectionOut>(`/api/inspections/${inspectionId}/images`, {
     method: "POST",
     body: form,
   });
 }
 
-/** Stop an open inspection without a conclusion; a closed one answers 409. */
-export function closeInspection(inspectionId: number): Promise<InspectionOut> {
-  return request<InspectionOut>(`/api/inspections/${inspectionId}/close`, { method: "POST" });
+/** Replace the eye box of one photo; the server grades that photo again. */
+export function setBox(inspectionId: number, seq: number, box: Box): Promise<InspectionOut> {
+  return request<InspectionOut>(`/api/inspections/${inspectionId}/images/${seq}/box`, {
+    method: "PUT",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ box }),
+  });
+}
+
+export function deleteImage(inspectionId: number, seq: number): Promise<InspectionOut> {
+  return request<InspectionOut>(`/api/inspections/${inspectionId}/images/${seq}`, {
+    method: "DELETE",
+  });
 }
 
 export function getInspection(inspectionId: number): Promise<InspectionOut> {
   return request<InspectionOut>(`/api/inspections/${inspectionId}`);
 }
 
-/** Newest first. `action` keeps only inspections with that decision. */
+/** Graded inspections, newest first. `level` keeps only one freshness level. */
 export function listInspections(
   limit = 20,
   offset = 0,
-  action: Action | null = null,
+  level: Level | null = null,
 ): Promise<InspectionOut[]> {
-  const filter = action ? `&action=${action}` : "";
+  const filter = level === null ? "" : `&label=${level}`;
   return request<InspectionOut[]>(`/api/inspections?limit=${limit}&offset=${offset}${filter}`);
 }
 
 /** Dashboard counts; `days` keeps only inspections from the last that many days. */
 export function getStats(days: number | null = null): Promise<StatsOut> {
   return request<StatsOut>(days ? `/api/stats?days=${days}` : "/api/stats");
+}
+
+export function adminLogin(password: string): Promise<{ token: string }> {
+  return request<{ token: string }>("/api/admin/login", {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ password }),
+  });
+}
+
+export function adminDetect(token: string, photo: File): Promise<{ box: Box | null }> {
+  const form = new FormData();
+  form.append("file", photo);
+  return request<{ box: Box | null }>("/api/admin/detect", {
+    method: "POST",
+    headers: { "x-admin-token": token },
+    body: form,
+  });
+}
+
+export function getCalibration(token: string, speciesId: number): Promise<CalibrationImageOut[]> {
+  return request<CalibrationImageOut[]>(`/api/admin/species/${speciesId}/images`, {
+    headers: { "x-admin-token": token },
+  });
+}
+
+export interface CalibrationPhoto {
+  file: File;
+  level: Level;
+  box: Box;
+}
+
+/** Save a nine-photo calibration set; answers 409 when the species exists and `replace` is off. */
+export function saveSpecies(
+  token: string,
+  nameVi: string,
+  nameSci: string,
+  photos: CalibrationPhoto[],
+  replace: boolean,
+): Promise<SpeciesOut> {
+  const form = new FormData();
+  form.append("name_vi", nameVi);
+  form.append("name_sci", nameSci);
+  form.append("labels", JSON.stringify(photos.map((p) => p.level)));
+  form.append("boxes", JSON.stringify(photos.map((p) => p.box)));
+  form.append("replace", String(replace));
+  photos.forEach((p) => form.append("files", p.file));
+  return request<SpeciesOut>("/api/admin/species", {
+    method: "POST",
+    headers: { "x-admin-token": token },
+    body: form,
+  });
 }
 
 /**

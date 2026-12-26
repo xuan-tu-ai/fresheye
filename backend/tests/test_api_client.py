@@ -9,22 +9,18 @@ import pytest
 
 from app import db, settings as settings_module
 from app.agent import api_client, loop, ollama_client
-from app.policy import Policy
 from app.settings import Settings
-
-POLICY = Policy(conf_threshold=0.95, strangeness_threshold=0.35, knn_k=10, max_images=3)
+from tests.helpers import seed_inspection
 
 
 def _settings(provider: str = "api") -> Settings:
     """Settings for a provider that is never called over the network."""
     return Settings(
-        checkpoint=Path("checkpoint"), final_config=Path("final_config"),
-        data_dir=Path("data"), app_data_dir=Path("app_data"), port=8200,
+        detector_weights=Path("d"), source_model=Path("s"), app_data_dir=Path("app_data"),
         ollama_url="http://127.0.0.1:11434", llm_model="local-model",
-        llm_think=False, agent_few_shot=False, agent_drop_notice_rule=False,
-        llm_think_user=False, temperature=0.0,
         llm_provider=provider, api_base_url="https://llm.example/v1",
         api_model="hosted-model", api_reasoning_effort="low", api_key="secret-key",
+        admin_password="secret-password",
     )
 
 
@@ -151,7 +147,7 @@ def test_env_file_fills_missing_variables_only(tmp_path: Path, monkeypatch) -> N
 
 def test_settings_repr_hides_the_key() -> None:
     """Printing settings (logs, tracebacks) must not reveal the key."""
-    assert "secret-key" not in repr(_settings())
+    assert "secret" not in repr(_settings())
 
 
 def test_provider_switch_picks_client_model_and_url() -> None:
@@ -169,11 +165,7 @@ def test_provider_switch_picks_client_model_and_url() -> None:
 def test_loop_returns_call_id_and_signature_within_the_turn(tmp_path: Path) -> None:
     """After a tool call, the next request of the turn carries the provider's fields."""
     conn = db.connect(tmp_path / "turn.db")
-    iid = db.create_inspection(conn)
-    db.add_image(conn, iid, 1, f"uploads/{iid}/1.jpg", f"cams/{iid}/1.png", 3.0, 3.0, 2,
-                 [0.02, 0.02, 0.96], 0.96, 0.2, "Chanos Chanos", "trung tâm", 0.3, 0.5)
-    db.update_decision(conn, iid, "closed", "ANSWER", 2, [0.02, 0.02, 0.96], 0.96, 0.2,
-                       "Chanos Chanos", 1, [], {})
+    iid = seed_inspection(conn, [1.5])
     signature = {"google": {"thought_signature": "sig-1"}}
     seen: list[tuple[str, str, list]] = []
 
@@ -186,7 +178,7 @@ def test_loop_returns_call_id_and_signature_within_the_turn(tmp_path: Path) -> N
         return [("text", "Xong.")]
 
     out = "".join(loop.run_turn(conn, _settings("api"), iid, "user", "hỏi",
-                                policy=POLICY, chat_fn=fake))
+                                chat_fn=fake))
     replayed = seen[1][2][-2]["tool_calls"][0]
     stored = db.get_inspection(conn, iid)["messages"]
     conn.close()

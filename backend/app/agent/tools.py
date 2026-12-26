@@ -1,19 +1,15 @@
 """The single agent tool: read an inspection result as compact JSON.
 
-The tool never exposes image paths or image bytes; the LLM only sees words
-and numbers. Level names, probabilities, and Vietnamese labels appear only
-for ANSWER decisions.
+The tool never exposes image paths or image bytes; the LLM only sees words and numbers.
 """
 
 from __future__ import annotations
 
 import sqlite3
-from collections import Counter
 from typing import Any
 
 from app import db
-from app.policy import Policy
-from app.vision import core
+from app.routers.inspections import MAX_IMAGES
 
 TOOL_SPEC: dict[str, Any] = {
     "type": "function",
@@ -21,59 +17,33 @@ TOOL_SPEC: dict[str, Any] = {
         "name": "get_inspection_result",
         "description": ("Read the result of the currently open inspection. "
                         "Takes no parameters."),
-        "parameters": {
-            "type": "object",
-            "properties": {},
-            "required": [],
-        },
+        "parameters": {"type": "object", "properties": {}, "required": []},
     },
 }
 
 FRESHNESS_VI = ["Rất tươi", "Tươi", "Không tươi"]
-UNFAMILIAR_MEANING = (
-    "This score measures how different the photo is from the photos "
-    "the model learned on; it is not a smell and not a defect of the fish."
-)
-ATTENTION_MEANING = (
-    "This is the region the model pays attention to; it is not "
-    "evidence that the fish is fresh or spoiled."
+SCALE_MEANING = (
+    "scale_position places a photo on the freshness scale of this species: below 0 is Rất tươi, "
+    "0 to 1 is Tươi, above 1 is Không tươi. A photo close to 0 or 1 lies near a boundary between "
+    "two levels, so its level is less certain. It is not a probability."
 )
 
 
-def get_inspection_result(conn: sqlite3.Connection, inspection_id: int,
-                          policy: Policy) -> dict[str, Any]:
-    """Self-explanatory inspection JSON: decision words, numbers, meanings."""
+def get_inspection_result(conn: sqlite3.Connection, inspection_id: int) -> dict[str, Any]:
+    """Self-explanatory inspection JSON: species, level of the fish and of every photo."""
     detail = db.get_inspection(conn, inspection_id)
     if detail is None:
         return {"error": "Inspection not found."}
-    inspection = detail["inspection"]
-    images = detail["images"]
-    result: dict[str, Any] = {"decision": inspection["action"]}
-    if inspection["action"] == "ANSWER":
-        label = inspection["label"]
-        result["freshness_level"] = core.CLASS_NAMES[label]
-        result["freshness_level_vi"] = FRESHNESS_VI[label]
-        result["probabilities"] = {
-            "Highly Fresh": inspection["p0"],
-            "Fresh": inspection["p1"],
-            "Not Fresh": inspection["p2"],
-        }
-    result["confidence"] = inspection["conf"]
-    result["confidence_threshold"] = policy.conf_threshold
-    result["unfamiliarity"] = {
-        "score": inspection["strangeness"],
-        "threshold": policy.strangeness_threshold,
-        "is_unfamiliar": inspection["strangeness"] > policy.strangeness_threshold,
-        "meaning": UNFAMILIAR_MEANING,
+    row, graded = detail["inspection"], [im for im in detail["images"] if im["label"] is not None]
+    return {
+        "species_vi": row["name_vi"],
+        "species_scientific": row["name_sci"],
+        "freshness_level_vi": None if row["label"] is None else FRESHNESS_VI[row["label"]],
+        "rule": "Median: sort the photos by level; the level of the middle photo is the level of the fish.",
+        "photos": [{"photo": im["seq"], "level_vi": FRESHNESS_VI[im["label"]],
+                    "scale_position": round(im["position"], 2)} for im in graded],
+        "photos_without_eye": len(detail["images"]) - len(graded),
+        "photos_taken": len(detail["images"]),
+        "has_enough_photos": len(graded) >= MAX_IMAGES,
+        "scale_meaning": SCALE_MEANING,
     }
-    result["most_similar_known_species"] = inspection["nearest_species"]
-    result["reasons"] = inspection["reasons"]
-    result["photos_taken"] = inspection["n_images"]
-    result["max_photos"] = policy.max_images
-    result["attention_map"] = {
-        "peak_region": Counter(im["cam_peak"] for im in images).most_common(1)[0][0],
-        "center_share": sum(im["cam_center_share"] for im in images) / len(images),
-        "concentration": sum(im["cam_concentration"] for im in images) / len(images),
-        "meaning": ATTENTION_MEANING,
-    }
-    return result

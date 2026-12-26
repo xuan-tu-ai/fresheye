@@ -1,4 +1,4 @@
-"""SQLite storage for inspections, images, and agent messages (stdlib only)."""
+"""SQLite storage for species, calibration sets, inspections, photos and messages."""
 
 from __future__ import annotations
 
@@ -8,44 +8,48 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS species (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name_vi TEXT NOT NULL,
+    name_sci TEXT NOT NULL,
+    calibration_id INTEGER
+);
+CREATE TABLE IF NOT EXISTS calibrations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    species_id INTEGER NOT NULL REFERENCES species(id),
+    created_at TEXT NOT NULL,
+    delta BLOB NOT NULL,
+    w BLOB NOT NULL,
+    th0 REAL NOT NULL,
+    th1 REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS calibration_images (
+    calibration_id INTEGER NOT NULL REFERENCES calibrations(id),
+    seq INTEGER NOT NULL,
+    label INTEGER NOT NULL,
+    file_path TEXT NOT NULL,
+    box TEXT NOT NULL,
+    PRIMARY KEY (calibration_id, seq)
+);
 CREATE TABLE IF NOT EXISTS inspections (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    status TEXT NOT NULL,
-    action TEXT,
-    label INTEGER,
-    p0 REAL,
-    p1 REAL,
-    p2 REAL,
-    conf REAL,
-    strangeness REAL,
-    nearest_species TEXT,
-    n_images INTEGER NOT NULL DEFAULT 0,
-    reasons TEXT NOT NULL DEFAULT '[]',
-    policy_snapshot TEXT NOT NULL DEFAULT '{}'
+    species_id INTEGER NOT NULL REFERENCES species(id),
+    calibration_id INTEGER NOT NULL REFERENCES calibrations(id),
+    label INTEGER
 );
 CREATE TABLE IF NOT EXISTS images (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
     inspection_id INTEGER NOT NULL REFERENCES inspections(id) ON DELETE CASCADE,
     seq INTEGER NOT NULL,
-    created_at TEXT NOT NULL,
     file_path TEXT NOT NULL,
-    cam_path TEXT NOT NULL,
-    logit0 REAL NOT NULL,
-    logit1 REAL NOT NULL,
-    label INTEGER NOT NULL,
-    p0 REAL NOT NULL,
-    p1 REAL NOT NULL,
-    p2 REAL NOT NULL,
-    conf REAL NOT NULL,
-    strangeness REAL NOT NULL,
-    nearest_species TEXT NOT NULL,
-    cam_peak TEXT NOT NULL,
-    cam_center_share REAL NOT NULL,
-    cam_concentration REAL NOT NULL,
-    UNIQUE (inspection_id, seq)
+    box TEXT,
+    box_source TEXT NOT NULL,
+    label INTEGER,
+    position REAL,
+    PRIMARY KEY (inspection_id, seq)
 );
 CREATE TABLE IF NOT EXISTS messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -57,6 +61,13 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 """
 
+SPECIES_SQL = """SELECT species.*, calibrations.created_at AS calibrated_at,
+  (SELECT file_path FROM calibration_images c WHERE c.calibration_id = species.calibration_id
+   ORDER BY label, seq LIMIT 1) AS cover
+  FROM species JOIN calibrations ON calibrations.id = species.calibration_id"""
+INSPECTION_SQL = """SELECT inspections.*, species.name_vi, species.name_sci
+  FROM inspections JOIN species ON species.id = inspections.species_id"""
+
 
 def _now() -> str:
     """Current UTC time as an ISO string."""
@@ -64,7 +75,7 @@ def _now() -> str:
 
 
 def connect(path: str | Path) -> sqlite3.Connection:
-    """Open the database file, creating the three tables when missing."""
+    """Open the database file, creating the tables when missing."""
     conn = sqlite3.connect(path, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
@@ -72,138 +83,140 @@ def connect(path: str | Path) -> sqlite3.Connection:
     return conn
 
 
-def create_inspection(conn: sqlite3.Connection) -> int:
-    """Insert a new open inspection and return its id."""
-    now = _now()
-    cur = conn.execute(
-        "INSERT INTO inspections (created_at, updated_at, status) VALUES (?, ?, 'open')",
-        (now, now),
-    )
-    conn.commit()
+def list_species(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Every species that can be graded, in the order it was added."""
+    return [dict(r) for r in conn.execute(f"{SPECIES_SQL} ORDER BY species.id")]
+
+
+def find_species(conn: sqlite3.Connection, name_vi: str, name_sci: str) -> dict[str, Any] | None:
+    """The species sharing a Vietnamese or scientific name with the given one, ignoring case."""
+    for s in list_species(conn):
+        if (s["name_vi"].casefold() == name_vi.casefold()
+                or s["name_sci"].casefold() == name_sci.casefold()):
+            return s
+    return None
+
+
+def save_calibration(conn: sqlite3.Connection, species_id: int | None, name_vi: str,
+                     name_sci: str, delta: np.ndarray, w: np.ndarray, th: np.ndarray,
+                     images: list[dict[str, Any]]) -> int:
+    """Store a calibration set and make it current; adds the species when species_id is None."""
+    with conn:
+        if species_id is None:
+            species_id = conn.execute("INSERT INTO species (name_vi, name_sci) VALUES (?, ?)",
+                                      (name_vi, name_sci)).lastrowid
+        cal = conn.execute(
+            "INSERT INTO calibrations (species_id, created_at, delta, w, th0, th1)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (species_id, _now(), delta.astype(np.float64).tobytes(),
+             w.astype(np.float64).tobytes(), float(th[0]), float(th[1]))).lastrowid
+        conn.executemany(
+            "INSERT INTO calibration_images VALUES (?, ?, ?, ?, ?)",
+            [(cal, i + 1, im["label"], im["file_path"], json.dumps(im["box"]))
+             for i, im in enumerate(images)])
+        conn.execute("UPDATE species SET calibration_id = ? WHERE id = ?", (cal, species_id))
+    return int(species_id)
+
+
+def get_calibration(conn: sqlite3.Connection, calibration_id: int) -> dict[str, Any]:
+    """Adapted parameters and photos of one calibration set."""
+    r = conn.execute("SELECT * FROM calibrations WHERE id = ?", (calibration_id,)).fetchone()
+    images = [dict(i) for i in conn.execute(
+        "SELECT * FROM calibration_images WHERE calibration_id = ? ORDER BY seq",
+        (calibration_id,))]
+    for im in images:
+        im["box"] = json.loads(im["box"])
+    return {"delta": np.frombuffer(r["delta"]), "w": np.frombuffer(r["w"]),
+            "th": np.array([r["th0"], r["th1"]]), "images": images}
+
+
+def create_inspection(conn: sqlite3.Connection, species_id: int, calibration_id: int) -> int:
+    """Insert a new inspection of one fish and return its id."""
+    with conn:
+        cur = conn.execute(
+            "INSERT INTO inspections (created_at, species_id, calibration_id) VALUES (?, ?, ?)",
+            (_now(), species_id, calibration_id))
     return int(cur.lastrowid)
 
 
-def add_image(conn: sqlite3.Connection, inspection_id: int, seq: int, file_path: str,
-              cam_path: str, logit0: float, logit1: float, label: int,
-              probs: list[float], conf: float, strangeness: float,
-              nearest_species: str, cam_peak: str, cam_center_share: float,
-              cam_concentration: float) -> int:
-    """Insert one image row for an inspection and return its id."""
-    cur = conn.execute(
-        """INSERT INTO images (inspection_id, seq, created_at, file_path, cam_path,
-            logit0, logit1, label, p0, p1, p2, conf, strangeness, nearest_species,
-            cam_peak, cam_center_share, cam_concentration)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-        (inspection_id, seq, _now(), file_path, cam_path, logit0, logit1, label,
-         probs[0], probs[1], probs[2], conf, strangeness, nearest_species,
-         cam_peak, cam_center_share, cam_concentration),
-    )
-    conn.commit()
-    return int(cur.lastrowid)
+def save_image(conn: sqlite3.Connection, inspection_id: int, seq: int, file_path: str,
+               box: list[float] | None, box_source: str, label: int | None,
+               position: float | None) -> None:
+    """Insert or replace one photo of an inspection."""
+    with conn:
+        conn.execute("INSERT OR REPLACE INTO images VALUES (?, ?, ?, ?, ?, ?, ?)",
+                     (inspection_id, seq, file_path, json.dumps(box) if box else None,
+                      box_source, label, position))
 
 
-def update_decision(conn: sqlite3.Connection, inspection_id: int, status: str,
-                    action: str, label: int | None, probs: list[float], conf: float,
-                    strangeness: float, nearest_species: str, n_images: int,
-                    reasons: list[str], policy_snapshot: dict[str, Any]) -> None:
-    """Write the merged decision back onto the inspection row."""
-    conn.execute(
-        """UPDATE inspections SET updated_at = ?, status = ?, action = ?, label = ?,
-           p0 = ?, p1 = ?, p2 = ?, conf = ?, strangeness = ?, nearest_species = ?,
-           n_images = ?, reasons = ?, policy_snapshot = ? WHERE id = ?""",
-        (_now(), status, action, label, probs[0], probs[1], probs[2], conf,
-         strangeness, nearest_species, n_images, json.dumps(reasons),
-         json.dumps(policy_snapshot), inspection_id),
-    )
-    conn.commit()
+def delete_image(conn: sqlite3.Connection, inspection_id: int, seq: int) -> None:
+    """Remove one photo from an inspection."""
+    with conn:
+        conn.execute("DELETE FROM images WHERE inspection_id = ? AND seq = ?",
+                     (inspection_id, seq))
+
+
+def set_label(conn: sqlite3.Connection, inspection_id: int, label: int | None) -> None:
+    """Store the grade of the fish."""
+    with conn:
+        conn.execute("UPDATE inspections SET label = ? WHERE id = ?", (label, inspection_id))
 
 
 def add_message(conn: sqlite3.Connection, inspection_id: int, role: str,
                 content: str, tool_name: str | None = None) -> int:
     """Append one chat message (or tool call record) and return its id."""
-    cur = conn.execute(
-        "INSERT INTO messages (inspection_id, created_at, role, content, tool_name)"
-        " VALUES (?, ?, ?, ?, ?)",
-        (inspection_id, _now(), role, content, tool_name),
-    )
-    conn.commit()
+    with conn:
+        cur = conn.execute(
+            "INSERT INTO messages (inspection_id, created_at, role, content, tool_name)"
+            " VALUES (?, ?, ?, ?, ?)", (inspection_id, _now(), role, content, tool_name))
     return int(cur.lastrowid)
+
+
+def clear_messages(conn: sqlite3.Connection, inspection_id: int) -> None:
+    """Drop the conversation of an inspection whose result has changed."""
+    with conn:
+        conn.execute("DELETE FROM messages WHERE inspection_id = ?", (inspection_id,))
 
 
 def get_inspection(conn: sqlite3.Connection, inspection_id: int) -> dict[str, Any] | None:
     """Full inspection detail: row plus images and messages in order."""
-    row = conn.execute("SELECT * FROM inspections WHERE id = ?",
-                       (inspection_id,)).fetchone()
+    row = conn.execute(f"{INSPECTION_SQL} WHERE inspections.id = ?", (inspection_id,)).fetchone()
     if row is None:
         return None
-    inspection = dict(row)
-    inspection["reasons"] = json.loads(inspection["reasons"])
-    inspection["policy_snapshot"] = json.loads(inspection["policy_snapshot"])
     images = [dict(r) for r in conn.execute(
         "SELECT * FROM images WHERE inspection_id = ? ORDER BY seq", (inspection_id,))]
+    for im in images:
+        im["box"] = json.loads(im["box"]) if im["box"] else None
     messages = [dict(r) for r in conn.execute(
         "SELECT * FROM messages WHERE inspection_id = ? ORDER BY id", (inspection_id,))]
-    return {"inspection": inspection, "images": images, "messages": messages}
+    return {"inspection": dict(row), "images": images, "messages": messages}
 
 
-def list_inspections(conn: sqlite3.Connection, limit: int = 20, offset: int = 0,
-                     action: str | None = None) -> list[dict]:
-    """Inspection rows, newest first, optionally filtered by decision action."""
-    if action is None:
-        return [dict(r) for r in conn.execute(
-            "SELECT * FROM inspections ORDER BY id DESC LIMIT ? OFFSET ?",
-            (limit, offset))]
-    return [dict(r) for r in conn.execute(
-        "SELECT * FROM inspections WHERE action = ? ORDER BY id DESC LIMIT ? OFFSET ?",
-        (action, limit, offset))]
-
-
-def set_status(conn: sqlite3.Connection, inspection_id: int, status: str) -> None:
-    """Change only the status (and timestamp) of one inspection."""
-    conn.execute("UPDATE inspections SET updated_at = ?, status = ? WHERE id = ?",
-                 (_now(), status, inspection_id))
-    conn.commit()
+def list_inspections(conn: sqlite3.Connection, limit: int, offset: int,
+                     label: int | None = None) -> list[int]:
+    """Ids of graded inspections, newest first, optionally of one grade."""
+    where = "label IS NOT NULL" if label is None else "label = ?"
+    params = (limit, offset) if label is None else (label, limit, offset)
+    return [r[0] for r in conn.execute(
+        f"SELECT id FROM inspections WHERE {where} ORDER BY id DESC LIMIT ? OFFSET ?", params)]
 
 
 def get_stats(conn: sqlite3.Connection, days: int | None = None) -> dict[str, Any]:
-    """Aggregate counts for the dashboard: actions, labels, days, confidence.
-
-    Only inspections with at least one image count. With days set, only
-    inspections created in the last days days count. Days follow Vietnam
-    time (UTC+7), hardcoded because the app serves Vietnam only.
-    """
-    conds = ["inspections.n_images > 0"]
-    params: tuple = ()
+    """Counts of graded inspections by grade, species and day (Vietnam time, UTC+7)."""
+    where, params = "WHERE inspections.label IS NOT NULL", ()
     if days is not None:
-        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-        conds.append("inspections.created_at >= ?")
-        params = (cutoff,)
-    where = "WHERE " + " AND ".join(conds)
-    total = conn.execute(f"SELECT COUNT(*) FROM inspections {where}", params).fetchone()[0]
-    by_action = {r[0]: r[1] for r in conn.execute(
-        f"SELECT action, COUNT(*) FROM inspections {where} GROUP BY action", params)}
-    by_label = {r[0]: r[1] for r in conn.execute(
-        f"SELECT label, COUNT(*) FROM inspections {where} GROUP BY label", params)}
-    avg_images = conn.execute(
-        "SELECT AVG(n) FROM (SELECT COUNT(images.id) AS n FROM inspections"
-        f" LEFT JOIN images ON images.inspection_id = inspections.id {where}"
-        " GROUP BY inspections.id)", params).fetchone()[0]
-    by_day = {r[0]: r[1] for r in conn.execute(
-        "SELECT substr(datetime(created_at, '+7 hours'), 1, 10) AS day, COUNT(*)"
-        f" FROM inspections {where} GROUP BY day ORDER BY day", params)}
-    conf_hist = [0] * 10
-    query = "SELECT conf FROM inspections"
-    if where:
-        query += f" {where} AND conf IS NOT NULL"
-    else:
-        query += " WHERE conf IS NOT NULL"
-    for (conf,) in conn.execute(query, params):
-        conf_hist[min(9, int(float(conf) * 10))] += 1
-    return {
-        "total": total,
-        "by_action": by_action,
-        "by_label": by_label,
-        "avg_images": float(avg_images or 0.0),
-        "by_day": by_day,
-        "conf_hist": conf_hist,
-    }
+        where += " AND inspections.created_at >= ?"
+        params = ((datetime.now(timezone.utc) - timedelta(days=days)).isoformat(),)
+    count = lambda key, extra="": {str(r[0]): r[1] for r in conn.execute(
+        f"SELECT {key} AS k, COUNT(*) AS n FROM inspections JOIN species"
+        f" ON species.id = inspections.species_id {where} GROUP BY k ORDER BY {extra or 'k'}",
+        params)}
+    by_label = count("inspections.label")
+    avg = conn.execute(
+        "SELECT AVG(n) FROM (SELECT COUNT(*) AS n FROM inspections JOIN images"
+        f" ON images.inspection_id = inspections.id {where} GROUP BY inspections.id)",
+        params).fetchone()[0]
+    return {"total": sum(by_label.values()), "by_label": by_label,
+            "by_species": count("species.name_vi", "n DESC, k"),
+            "by_day": count("substr(datetime(inspections.created_at, '+7 hours'), 1, 10)"),
+            "avg_images": float(avg or 0.0)}
