@@ -39,7 +39,8 @@ def get_inspection_result(conn: sqlite3.Connection, inspection_id: int) -> dict[
         "species_vi": row["name_vi"],
         "species_scientific": row["name_sci"],
         "freshness_level_vi": None if row["label"] is None else FRESHNESS_VI[row["label"]],
-        "rule": "Median: sort the photos by level; the level of the middle photo is the level of the fish.",
+        "rule": "Median: sort the photos by level; the level of the middle photo is the level of the fish. "
+                "With an even number of photos, a median between two levels takes the less fresh one.",
         "photos": [{"photo": im["seq"], "level_vi": FRESHNESS_VI[im["label"]],
                     "scale_position": round(im["position"], 2)} for im in graded],
         "photos_without_eye": len(detail["images"]) - len(graded),

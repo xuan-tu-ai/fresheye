@@ -163,7 +163,7 @@ def test_uc03_history_and_stats(client: TestClient) -> None:
 
 def test_level_and_median_rules() -> None:
     assert [level_of(p) for p in (-.1, 0, .1, 1, 1.1)] == [0, 0, 1, 1, 2]
-    assert [fish_level(v) for v in ([0, 1], [1, 2], [0, 2], [0, 1, 2, 2])] == [0, 1, 1, 1]
+    assert [fish_level(v) for v in ([0, 1], [1, 2], [0, 2], [0, 1, 2, 2])] == [1, 2, 1, 2]
 
 
 def test_media_does_not_expose_the_database() -> None:

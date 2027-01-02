@@ -81,5 +81,5 @@ def level_of(position: float) -> int:
 
 
 def fish_level(levels: list[int]) -> int:
-    """Median grade of the photos of one fish, rounded towards fresher as in the thesis code."""
-    return int(np.median(levels))
+    """Median grade of the photos of one fish, a tie between two grades goes to the less fresh."""
+    return int(np.ceil(np.median(levels)))
